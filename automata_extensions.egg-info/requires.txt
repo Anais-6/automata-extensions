@@ -1,0 +1,7 @@
+automata-lib==9.2.0
+
+[dev]
+pytest
+
+[visual]
+graphviz
