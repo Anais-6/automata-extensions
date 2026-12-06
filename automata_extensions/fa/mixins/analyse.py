@@ -1,4 +1,4 @@
-"""Parcours, accessibilité, émondage et composantes (n°1 à 10).
+"""Parcours, accessibilité, émondage, cycles et décisions (n°1 à 15).
 
 Tous les automates (DFA, NFA, GNFA) sont vus comme un graphe orienté dont
 les arêtes sont des triplets ``(source, étiquette, destination)``. Seule la
@@ -10,6 +10,10 @@ parcours soient reproductibles (facteur O(log |E|) omis des complexités).
 Aucun algorithme n'est récursif, sauf ``dfs_recursive`` (n°1) : ils
 supportent donc de très grands automates.
 
+Pour la reconnaissance, la trace et le test d'infinité, un GNFA est ramené
+à un ε-NFA : chaque étiquette régulière est remplacée par un NFA construit
+avec ``NFA.from_regex`` (méthode ``_symbol_view``).
+
 Référence : Hopcroft, Motwani et Ullman, *Introduction to Automata
 Theory, Languages, and Computation* ; Tarjan (1972) pour les composantes.
 """
@@ -19,6 +23,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from automata.fa.dfa import DFA
 from automata.fa.gnfa import GNFA
+from automata.fa.nfa import NFA
 
 State = Any
 Edge = Tuple[State, str, State]
@@ -98,8 +103,68 @@ def _tarjan(
     return frozenset(components)
 
 
+def _has_back_edge(graph: Graph, sources: Iterable[State]) -> bool:
+    """Chercher une arête de retour par DFS itératif, en O(|Q| + |E|).
+
+    Un sommet "actif" est sur le chemin courant ; atteindre un sommet actif
+    prouve l'existence d'un cycle (les boucles comprises).
+    """
+    color: Dict[State, int] = {}  # 1 : actif, 2 : terminé
+    for root in sources:
+        if root in color:
+            continue
+        color[root] = 1
+        work = [(root, iter(graph.get(root, [])))]
+        while work:
+            state, neighbours = work[-1]
+            for target in neighbours:
+                status = color.get(target)
+                if status == 1:
+                    return True
+                if status is None:
+                    color[target] = 1
+                    work.append((target, iter(graph.get(target, []))))
+                    break
+            else:
+                color[state] = 2
+                work.pop()
+    return False
+
+
+def _nfa_edges(nfa: NFA) -> List[Edge]:
+    """Arêtes d'un NFA de la bibliothèque (étiquette ε : ``""``)."""
+    return [
+        (source, label, target)
+        for source, row in nfa.transitions.items()
+        for label, targets in row.items()
+        for target in targets
+    ]
+
+
+class Stepper:
+    """Déplacements dans un ε-NFA décrit par ses arêtes."""
+
+    def __init__(self, edges: List[Edge]) -> None:
+        self._epsilon = _build_graph(e for e in edges if e[1] == EPSILON)
+        self._moves: Dict[Tuple[State, str], Set[State]] = {}
+        for source, label, target in edges:
+            if label != EPSILON:
+                self._moves.setdefault((source, label), set()).add(target)
+
+    def closure(self, states: Iterable[State]) -> FrozenSet[State]:
+        """Ajouter les états atteignables par ε-transitions."""
+        return _explore(self._epsilon, states)
+
+    def move(self, states: Iterable[State], symbol: str) -> FrozenSet[State]:
+        """Lire une lettre depuis un ensemble d'états, puis ε-fermer."""
+        targets: Set[State] = set()
+        for state in states:
+            targets |= self._moves.get((state, symbol), set())
+        return self.closure(targets)
+
+
 class AnalyseMixin:
-    """Parcours, accessibilité, émondage et composantes connexes."""
+    """Parcours, accessibilité, émondage, cycles et décisions."""
 
     # ------------------------------------------------------------------
     # Méthodes internes
@@ -451,3 +516,185 @@ class AnalyseMixin:
         R. Tarjan, Depth-first search and linear graph algorithms, 1972.
         """
         return _tarjan(self.states, _build_graph(self._edges()))
+
+    # ------------------------------------------------------------------
+    # 11 et 12. Cycles
+    # ------------------------------------------------------------------
+
+    def has_cycle(self) -> bool:
+        """Détecter l'existence d'un cycle (n°11).
+
+        Les boucles et les cycles d'ε-transitions comptent. Tous les états
+        sont explorés, accessibles ou non.
+
+        Returns
+        -------
+        bool
+            True si un parcours en profondeur trouve une arête de retour.
+
+        Complexity
+        ----------
+        O(|Q| + |E|)
+        """
+        graph = _build_graph(self._edges())
+        return _has_back_edge(graph, sorted(self.states, key=repr))
+
+    def has_cycle_from(self, state: State) -> bool:
+        """Détecter un cycle accessible depuis un état (n°12).
+
+        Parameters
+        ----------
+        state : état de départ (``ValueError`` s'il est inconnu).
+
+        Returns
+        -------
+        bool
+            True si un cycle est atteignable depuis ``state``.
+
+        Complexity
+        ----------
+        O(|Q| + |E|)
+        """
+        self._check_state(state)
+        return _has_back_edge(_build_graph(self._edges()), [state])
+
+    # ------------------------------------------------------------------
+    # 13 et 14. Langage vide, fini ou infini
+    # ------------------------------------------------------------------
+
+    def is_empty(self) -> bool:
+        """Décider si le langage reconnu est vide (n°13).
+
+        Returns
+        -------
+        bool
+            True si aucun état accessible n'est final.
+
+        Complexity
+        ----------
+        O(|Q| + |E|)
+        """
+        return not (self.accessible_states() & self._finals())
+
+    def is_infinite(self) -> bool:
+        """Décider si le langage reconnu est infini (n°14).
+
+        Le langage est infini si, parmi les états utiles, un cycle lit au
+        moins une lettre. Un cycle formé seulement d'ε-transitions ne suffit
+        pas. Pour un GNFA, les étiquettes sont d'abord développées en NFA :
+        une étiquette comme ``a*`` rend donc le langage infini.
+
+        Returns
+        -------
+        bool
+            True si le langage est infini.
+
+        Complexity
+        ----------
+        O(|Q| + |E|) sur l'ε-NFA obtenu (pour un GNFA, étiquettes
+        développées).
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman.
+        """
+        edges, initial, finals = self._symbol_view()
+        accessible = _explore(_build_graph(edges), [initial])
+        coaccessible = _explore(_build_graph(_reverse(edges)), finals)
+        useful = accessible & coaccessible
+        inside = [e for e in edges if e[0] in useful and e[2] in useful]
+        component = {
+            state: number
+            for number, members in enumerate(
+                _tarjan(useful, _build_graph(inside))
+            )
+            for state in members
+        }
+        return any(
+            label != EPSILON and component[source] == component[target]
+            for source, label, target in inside
+        )
+
+    def is_finite(self) -> bool:
+        """Décider si le langage reconnu est fini (n°14).
+
+        Returns
+        -------
+        bool
+            True si le langage n'est pas infini.
+
+        Complexity
+        ----------
+        Identique à ``is_infinite``.
+        """
+        return not self.is_infinite()
+
+    # ------------------------------------------------------------------
+    # 15. Reconnaissance d'un mot
+    # ------------------------------------------------------------------
+
+    def _symbol_view(self) -> Tuple[List[Edge], State, FrozenSet[State]]:
+        """Voir l'automate comme un ε-NFA : (arêtes, initial, finaux).
+
+        Pour un GNFA, chaque étiquette régulière est remplacée par un NFA
+        équivalent relié par des ε-transitions (états renommés pour éviter
+        les collisions).
+        """
+        if not isinstance(self, GNFA):
+            return self._edges(), self.initial_state, self._finals()
+        edges: List[Edge] = []
+        for number, (source, label, target) in enumerate(
+            sorted(self._edges(), key=repr)
+        ):
+            if label == EPSILON:
+                edges.append((source, EPSILON, target))
+                continue
+            nfa = NFA.from_regex(label, input_symbols=self.input_symbols)
+
+            def rename(state: State, key: int = number) -> State:
+                return ("regex", key, state)
+
+            edges.append((source, EPSILON, rename(nfa.initial_state)))
+            edges.extend(
+                (rename(p), a, rename(q)) for p, a, q in _nfa_edges(nfa)
+            )
+            edges.extend(
+                (rename(f), EPSILON, target) for f in nfa.final_states
+            )
+        return edges, self.initial_state, self._finals()
+
+    def _run(self, word: str) -> Tuple[FrozenSet[State], ...]:
+        """Ensembles d'états actifs avant et après chaque lettre."""
+        edges, initial, _ = self._symbol_view()
+        step = Stepper(edges)
+        history = [step.closure([initial])]
+        for symbol in word:
+            history.append(step.move(history[-1], symbol))
+        return tuple(history)
+
+    def accepts(self, word: str) -> bool:
+        """Reconnaître un mot en simulant l'automate (n°15).
+
+        Un mot contenant un symbole hors de l'alphabet est rejeté.
+
+        Parameters
+        ----------
+        word : mot à lire.
+
+        Returns
+        -------
+        bool
+            True si le mot appartient au langage.
+
+        Complexity
+        ----------
+        O((n + 1)·(|Q| + |E|)) avec n = |word| (sur l'ε-NFA simulé).
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman.
+        """
+        if any(symbol not in self.input_symbols for symbol in word):
+            return False
+        _, _, finals = self._symbol_view()
+        return bool(self._run(word)[-1] & finals)
