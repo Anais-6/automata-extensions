@@ -1,5 +1,5 @@
 """Opérations sur les langages : union, intersection, différence,
-concaténation, étoile (n°42 à 46).
+concaténation, étoile (n°42 à 46) et quotients (n°47 et 48).
 
 Chaque opération construit un nouvel automate et ne modifie jamais ses
 opérandes. Les alphabets des deux opérandes peuvent différer : le résultat
@@ -11,7 +11,7 @@ Référence : Hopcroft, Motwani et Ullman, *Introduction to Automata
 Theory, Languages, and Computation*, chapitre 4 (propriétés de clôture).
 """
 
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, FrozenSet, List, Set
 
 from automata.fa.dfa import DFA
 
@@ -38,7 +38,7 @@ DEAD = _Dead()
 
 
 class LangagesMixin:
-    """Union, intersection, différence, concaténation et étoile."""
+    """Union, intersection, différence, concaténation, étoile, quotients."""
 
     # ------------------------------------------------------------------
     # Méthodes internes
@@ -352,3 +352,135 @@ class LangagesMixin:
         return self._finish(result, minify)
 
     kleene_star = star
+
+    # ------------------------------------------------------------------
+    # 47. Quotient à gauche
+    # ------------------------------------------------------------------
+
+    def left_quotient(self, word: str, *, minify: bool = False):
+        """Construire l'automate du quotient à gauche u⁻¹L (n°47).
+
+        u⁻¹L = {v : uv ∈ L}. On lit ``word`` depuis l'état initial (avec
+        les ε-fermetures) : l'ensemble S des états atteints devient
+        l'ensemble des états de départ, et on ne garde que les états
+        accessibles depuis S. Un DFA donne un DFA (partiel) ; pour un NFA,
+        un nouvel état initial ``start`` est relié par ε aux états de S
+        quand il y en a plusieurs. Si le mot ne peut pas être lu (ou
+        contient un symbole hors de l'alphabet), le quotient est vide.
+
+        Parameters
+        ----------
+        word : mot u à retirer au début des mots du langage.
+        minify : renvoyer le DFA minimal du résultat (états entiers).
+
+        Returns
+        -------
+        LangagesMixin
+            Nouvel automate de langage u⁻¹L, de même alphabet.
+
+        Complexity
+        ----------
+        O(|u|·(|Q| + |E|)) pour la lecture, puis O(|Q| + |E|).
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman ; Brzozowski (1964), dérivées d'un
+        langage.
+        """
+        machine = self._plain()
+        reached = machine._run(word)[-1]
+        if isinstance(machine, DFA):
+            result = self._left_dfa(machine, reached)
+        else:
+            result = self._left_nfa(machine, reached)
+        return self._finish(result, minify)
+
+    @staticmethod
+    def _left_dfa(machine: Any, reached: FrozenSet[State]):
+        from ..dfa import ExtendedDFA
+
+        if reached:
+            (start,) = reached
+            keep = machine.reachable_states(start)
+            table: Dict[State, Dict[str, State]] = {q: {} for q in keep}
+            for source, label, target in machine._edges():
+                if source in keep:
+                    table[source][label] = target
+        else:  # mot illisible : un seul état, non final
+            start, keep = machine.initial_state, {machine.initial_state}
+            table = {start: {}}
+        finals = set(machine.final_states) & set(keep) if reached else set()
+        return ExtendedDFA(
+            states=set(keep),
+            input_symbols=set(machine.input_symbols),
+            transitions=table,
+            initial_state=start,
+            final_states=finals,
+            allow_partial=True,
+        )
+
+    @staticmethod
+    def _left_nfa(machine: Any, reached: FrozenSet[State]):
+        from ..nfa import ExtendedNFA
+
+        keep: Set[State] = set()
+        for state in reached:
+            keep |= machine.reachable_states(state)
+        table: Dict[State, Dict[str, Set[State]]] = {q: {} for q in keep}
+        for source, label, target in machine._edges():
+            if source in keep:
+                table[source].setdefault(label, set()).add(target)
+        if len(reached) == 1:
+            (start,) = reached
+        elif reached:
+            start = "start"
+            while start in keep:
+                start += "'"
+            table[start] = {EPSILON: set(reached)}
+            keep.add(start)
+        else:  # mot illisible : un seul état, non final
+            start = machine.initial_state
+            keep, table = {start}, {start: {}}
+        finals = set(machine.final_states) & set(keep) if reached else set()
+        return ExtendedNFA(
+            states=set(keep),
+            input_symbols=set(machine.input_symbols),
+            transitions=table,
+            initial_state=start,
+            final_states=finals,
+        )
+
+    # ------------------------------------------------------------------
+    # 48. Quotient à droite
+    # ------------------------------------------------------------------
+
+    def right_quotient(self, word: str, *, minify: bool = False):
+        """Construire l'automate du quotient à droite L/u (n°48).
+
+        L/u = {v : vu ∈ L}. Construction duale du n°47, via l'automate
+        renversé : L/u est le miroir du quotient à gauche de ũ (le mot u
+        lu à l'envers) dans le miroir de L, c'est-à-dire
+        ``reverse(left_quotient(reverse(L), ũ))``.
+
+        Parameters
+        ----------
+        word : mot u à retirer à la fin des mots du langage.
+        minify : renvoyer le DFA minimal du résultat (états entiers).
+
+        Returns
+        -------
+        LangagesMixin
+            Nouveau NFA de langage L/u, de même alphabet.
+
+        Complexity
+        ----------
+        O(|u|·(|Q| + |E|) + |Q| + |E|)
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, section sur les propriétés de clôture
+        (quotient et renversement).
+        """
+        mirror = self._plain().reverse()
+        result = mirror.left_quotient(word[::-1]).reverse()
+        return self._finish(result, minify)
