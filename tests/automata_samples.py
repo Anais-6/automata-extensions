@@ -223,3 +223,93 @@ def has_nontrivial_path(automaton, reach, source, target):
         p == source and reach[(q, target)]
         for p, _, q in automaton._edges()
     )
+
+
+def ref_lang(automaton, length=5):
+    """Mots acceptés jusqu'à une longueur donnée (référence indépendante)."""
+    if isinstance(automaton, ExtendedGNFA):
+        return frozenset(w for w in all_words(length) if automaton.accepts(w))
+    return frozenset(
+        w for w in all_words(length) if reference_accepts(automaton, w)
+    )
+
+
+def run_from(machine, state, word):
+    """Lecture d'un mot par un DFA depuis un état donné (partiel permis)."""
+    current = state
+    for symbol in word:
+        row = machine.transitions.get(current, {})
+        if symbol not in row:
+            return False
+        current = row[symbol]
+    return current in machine.final_states
+
+
+def rename(machine, mapping):
+    """Copie de l'automate dont les états sont renommés par ``mapping``."""
+    if isinstance(machine, ExtendedGNFA):
+        return ExtendedGNFA(
+            states={mapping[q] for q in machine.states},
+            input_symbols=set(machine.input_symbols),
+            transitions={
+                mapping[p]: {mapping[q]: lab for q, lab in row.items()}
+                for p, row in machine.transitions.items()
+            },
+            initial_state=mapping[machine.initial_state],
+            final_state=mapping[machine.final_state],
+        )
+    if isinstance(machine, ExtendedNFA):
+        return ExtendedNFA(
+            states={mapping[q] for q in machine.states},
+            input_symbols=set(machine.input_symbols),
+            transitions={
+                mapping[p]: {
+                    a: {mapping[t] for t in targets}
+                    for a, targets in row.items()
+                }
+                for p, row in machine.transitions.items()
+            },
+            initial_state=mapping[machine.initial_state],
+            final_states={mapping[q] for q in machine.final_states},
+        )
+    return ExtendedDFA(
+        states={mapping[q] for q in machine.states},
+        input_symbols=set(machine.input_symbols),
+        transitions={
+            mapping[p]: {a: mapping[t] for a, t in row.items()}
+            for p, row in machine.transitions.items()
+        },
+        initial_state=mapping[machine.initial_state],
+        final_states={mapping[q] for q in machine.final_states},
+        allow_partial=True,
+    )
+
+
+def shuffled_names(machine, rng):
+    """Renommage aléatoire des états (l'automate reste isomorphe)."""
+    states = sorted(machine.states, key=repr)
+    names = [f"s{i}" for i in range(len(states))]
+    rng.shuffle(names)
+    return rename(machine, dict(zip(states, names)))
+
+
+def reference_isomorphic(first, second):
+    """Isomorphisme par énumération de toutes les bijections."""
+    import itertools
+
+    if (
+        set(first.input_symbols) != set(second.input_symbols)
+        or len(first.states) != len(second.states)
+    ):
+        return False
+    states = sorted(first.states, key=repr)
+    edges2 = set(second._edges())
+    for images in itertools.permutations(sorted(second.states, key=repr)):
+        m = dict(zip(states, images))
+        if m[first.initial_state] != second.initial_state:
+            continue
+        if {m[q] for q in first._finals()} != set(second._finals()):
+            continue
+        if {(m[p], a, m[q]) for p, a, q in first._edges()} == edges2:
+            return True
+    return False

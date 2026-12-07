@@ -1,4 +1,4 @@
-"""Parcours, accessibilité, émondage, cycles et décisions (n°1 à 15).
+"""Parcours, accessibilité, émondage, cycles, décisions (n°1 à 15, 33-34).
 
 Tous les automates (DFA, NFA, GNFA) sont vus comme un graphe orienté dont
 les arêtes sont des triplets ``(source, étiquette, destination)``. Seule la
@@ -698,3 +698,88 @@ class AnalyseMixin:
             return False
         _, _, finals = self._symbol_view()
         return bool(self._run(word)[-1] & finals)
+
+    # ------------------------------------------------------------------
+    # 33. Déterminisme
+    # ------------------------------------------------------------------
+
+    def is_deterministic(self) -> bool:
+        """Tester si chaque état a au plus une transition par symbole (n°33).
+
+        Un DFA est toujours déterministe (même partiel). Un NFA l'est s'il
+        n'a aucune ε-transition et au plus une cible par couple (état,
+        symbole). Un GNFA l'est si toutes ses étiquettes sont des symboles
+        isolés de l'alphabet, distincts pour un même état source.
+
+        Returns
+        -------
+        bool
+            True si l'automate est déterministe.
+
+        Complexity
+        ----------
+        O(|Q| + |E|)
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman.
+        """
+        if isinstance(self, GNFA):
+            seen: Set[Tuple[State, str]] = set()
+            for source, label, _ in self._edges():
+                if label not in self.input_symbols or (source, label) in seen:
+                    return False
+                seen.add((source, label))
+            return True
+        if isinstance(self, DFA):
+            return True
+        for row in self.transitions.values():
+            for label, targets in row.items():
+                if len(targets) > 1 or (label == EPSILON and targets):
+                    return False
+        return True
+
+    # ------------------------------------------------------------------
+    # 34. ε-fermeture
+    # ------------------------------------------------------------------
+
+    def epsilon_closure(self, states: Any) -> FrozenSet[State]:
+        """Calculer l'ε-fermeture d'un état ou d'un ensemble d'états (n°34).
+
+        Seules les ε-transitions (étiquette ``""``) sont suivies. Si
+        l'argument est un état de l'automate, il est traité comme un état
+        unique (même si c'est un tuple ou un frozenset) ; sinon il doit
+        être un itérable d'états.
+
+        Parameters
+        ----------
+        states : un état, ou un itérable d'états (``ValueError`` si l'un
+            d'eux est inconnu).
+
+        Returns
+        -------
+        frozenset
+            États atteignables par zéro ou plusieurs ε-transitions.
+
+        Complexity
+        ----------
+        O(|Q| + |E|)
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman.
+        """
+        try:
+            single = states in self.states
+        except TypeError:  # ensemble non hachable
+            single = False
+        if single:
+            sources = [states]
+        else:
+            if isinstance(states, str):
+                raise ValueError(f"État inconnu : {states!r}")
+            sources = list(states)
+            for state in sources:
+                self._check_state(state)
+        graph = _build_graph(e for e in self._edges() if e[1] == EPSILON)
+        return _explore(graph, sources)
