@@ -1,5 +1,5 @@
-"""Opérations sur les langages : union, intersection, différence
-(n°42 à 44 ; la concaténation et l'étoile sont ajoutées en 5b).
+"""Opérations sur les langages : union, intersection, différence,
+concaténation, étoile (n°42 à 46).
 
 Chaque opération construit un nouvel automate et ne modifie jamais ses
 opérandes. Les alphabets des deux opérandes peuvent différer : le résultat
@@ -38,7 +38,7 @@ DEAD = _Dead()
 
 
 class LangagesMixin:
-    """Union, intersection et différence."""
+    """Union, intersection, différence, concaténation et étoile."""
 
     # ------------------------------------------------------------------
     # Méthodes internes
@@ -253,3 +253,102 @@ class LangagesMixin:
             final_states=set(table) - accepting,
         )
         return self._finish(first.product(complement), minify)
+
+    # ------------------------------------------------------------------
+    # 45. Concaténation
+    # ------------------------------------------------------------------
+
+    def concatenate(self, other: "LangagesMixin", *, minify: bool = False):
+        """Construire un automate reconnaissant L1·L2 (n°45).
+
+        Les états sont étiquetés ``(0, q)`` pour le premier automate et
+        ``(1, q)`` pour le second ; chaque état final du premier est relié
+        par une ε-transition à l'état initial du second, dont les états
+        finaux sont les seuls finaux du résultat.
+
+        Parameters
+        ----------
+        other : DFA, NFA ou GNFA étendu.
+        minify : renvoyer le DFA minimal du résultat (états entiers).
+
+        Returns
+        -------
+        LangagesMixin
+            Nouveau NFA de langage L1·L2.
+
+        Complexity
+        ----------
+        O(|Q1| + |Q2| + |E1| + |E2|)
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, théorème 3.7 (construction de
+        l'automate de la concaténation).
+        """
+        first, second = self._plain(), other._plain()
+        table_first = self._tagged(first, 0)
+        for state in first._finals():
+            table_first[(0, state)].setdefault(EPSILON, set()).add(
+                (1, second.initial_state)
+            )
+        result = self._nfa(
+            [table_first, self._tagged(second, 1)],
+            (0, first.initial_state),
+            {(1, q) for q in second._finals()},
+            set(first.input_symbols) | set(second.input_symbols),
+        )
+        return self._finish(result, minify)
+
+    concat = concatenate
+
+    # ------------------------------------------------------------------
+    # 46. Étoile de Kleene
+    # ------------------------------------------------------------------
+
+    def star(self, *, minify: bool = False):
+        """Construire un automate reconnaissant L* (n°46).
+
+        On ajoute un nouvel état ``start``, à la fois initial et final,
+        relié par une ε-transition à l'ancien état initial ; chaque ancien
+        état final est relié par une ε-transition à ``start``. Les états
+        d'origine sont conservés.
+
+        Parameters
+        ----------
+        minify : renvoyer le DFA minimal du résultat (états entiers).
+
+        Returns
+        -------
+        LangagesMixin
+            Nouveau NFA de langage L*.
+
+        Complexity
+        ----------
+        O(|Q| + |E|)
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, théorème 3.7 (construction de
+        l'automate de l'étoile).
+        """
+        machine = self._plain()
+        fresh = "start"
+        while fresh in machine.states:
+            fresh += "'"
+        table: Dict[State, Dict[str, Set[State]]] = {
+            q: {} for q in machine.states
+        }
+        for source, label, target in machine._edges():
+            table[source].setdefault(label, set()).add(target)
+        for state in machine._finals():
+            table[state].setdefault(EPSILON, set()).add(fresh)
+        table[fresh] = {EPSILON: {machine.initial_state}}
+        result = self._nfa(
+            [table],
+            fresh,
+            {fresh},
+            set(machine.input_symbols),
+        )
+        return self._finish(result, minify)
+
+    kleene_star = star
