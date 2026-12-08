@@ -55,6 +55,42 @@ def subset_construction(
     return start, table, accepting
 
 
+def reverse_subsets(
+    edges: Any, initial: Any, finals: Iterable[Any], symbols: Iterable[str]
+) -> Tuple[FrozenSet[Any], Table, Set[Any]]:
+    """Déterminiser le miroir d'un automate en une seule passe.
+
+    Équivalent à ``subset_construction`` appliquée à l'automate dont on a
+    retourné les arêtes, mais sans état artificiel : l'ensemble initial
+    est l'ε-fermeture (inversée) des états finaux, et un ensemble est
+    final s'il contient l'état initial de l'automate d'origine. C'est
+    l'étape élémentaire de l'algorithme de Brzozowski.
+
+    Returns
+    -------
+    tuple
+        (ensemble initial, table complète, ensembles finaux).
+
+    Complexity
+    ----------
+    O(2^n · |Σ| · (n + m)) au pire, pour n états et m arêtes.
+    """
+    step = Stepper([(target, a, source) for source, a, target in edges])
+    start = step.closure(finals)
+    table: Table = {}
+    accepting: Set[Any] = set()
+    stack = [start]
+    while stack:
+        current = stack.pop()
+        if current in table:
+            continue
+        if initial in current:
+            accepting.add(current)
+        table[current] = {a: step.move(current, a) for a in sorted(symbols)}
+        stack.extend(table[current].values())
+    return start, table, accepting
+
+
 def relabel(
     start: Any, table: Table, accepting: Set[Any]
 ) -> Tuple[int, Table, Set[int]]:
@@ -500,6 +536,62 @@ class OperationsMixin:
         return ExtendedDFA(
             states=set(table),
             input_symbols=set(self.input_symbols),
+            transitions=table,
+            initial_state=start,
+            final_states=accepting,
+        )
+
+    # ------------------------------------------------------------------
+    # 50. Automate de Brzozowski
+    # ------------------------------------------------------------------
+
+    def brzozowski_minimize(self) -> "OperationsMixin":
+        """Minimiser par l'algorithme de Brzozowski (n°50).
+
+        On calcule déterminisation ∘ miroir ∘ déterminisation ∘ miroir :
+        la première déterminisation du miroir donne un DFA accessible
+        reconnaissant le langage miroir ; le miroir de celui-ci, déterminisé
+        à son tour, est le DFA minimal du langage d'origine. Aucun test
+        d'équivalence d'états n'est nécessaire, à la différence de
+        ``minimize`` (Hopcroft). L'automate d'origine peut être
+        quelconque (DFA partiel, NFA avec ε, GNFA).
+
+        Returns
+        -------
+        OperationsMixin
+            Nouveau DFA complet, minimal, d'états 0, 1, 2... ; il est
+            isomorphe à ``minimize()``.
+
+        Complexity
+        ----------
+        O(2^n · |Σ| · (n + m)) au pire pour n états et m arêtes (chaque
+        déterminisation peut être exponentielle) ; polynomial si les deux
+        passes restent petites.
+
+        References
+        ----------
+        J. A. Brzozowski, Canonical regular expressions and minimal state
+        graphs for definite events, 1962.
+        """
+        from ..dfa import ExtendedDFA
+
+        edges, initial, finals = self._symbol_view()
+        symbols = self.input_symbols
+        mid_start, mid_table, mid_final = reverse_subsets(
+            edges, initial, finals, symbols
+        )
+        mid_edges = [
+            (source, a, target)
+            for source, row in mid_table.items()
+            for a, target in row.items()
+        ]
+        start, table, accepting = reverse_subsets(
+            mid_edges, mid_start, mid_final, symbols
+        )
+        start, table, accepting = relabel(start, table, accepting)
+        return ExtendedDFA(
+            states=set(table),
+            input_symbols=set(symbols),
             transitions=table,
             initial_state=start,
             final_states=accepting,
