@@ -487,6 +487,70 @@ class OperationsMixin:
         )
 
     # ------------------------------------------------------------------
+    # 52. NFA -> DFA
+    # ------------------------------------------------------------------
+
+    def nfa_to_dfa(
+        self, *, complete: bool = True, rename: bool = True
+    ) -> "OperationsMixin":
+        """Convertir un NFA en DFA par construction des sous-ensembles (n°52).
+
+        Chaque état du DFA est un ensemble d'états du NFA. L'état initial
+        est l'ε-fermeture de l'état initial ; la transition de S par a mène
+        à l'ε-fermeture des cibles de a depuis S ; S est final s'il
+        contient un état final. Seuls les ensembles accessibles sont
+        construits.
+
+        Parameters
+        ----------
+        complete : si ``False``, l'ensemble vide (puits) est supprimé et
+            le DFA est partiel.
+        rename : renommer les états en entiers 0, 1, 2... (ordre de
+            parcours en largeur) ; sinon ils sont des frozensets d'états
+            de l'automate (toujours renommés pour un GNFA).
+
+        Returns
+        -------
+        OperationsMixin
+            Nouveau DFA de même langage.
+
+        Complexity
+        ----------
+        O(2^n · |Σ| · (n + m)) au pire, pour n états et m arêtes.
+
+        References
+        ----------
+        M. Rabin & D. Scott, Finite automata and their decision problems,
+        1959.
+        """
+        from ..dfa import ExtendedDFA
+
+        start, table, accepting = subset_construction(
+            self, self.input_symbols
+        )
+        if not complete:
+            table = {
+                state: {
+                    a: target
+                    for a, target in row.items()
+                    if target != frozenset()
+                }
+                for state, row in table.items()
+                if state != frozenset()
+            }
+            accepting = accepting & set(table)
+        if rename or isinstance(self, GNFA):
+            start, table, accepting = relabel(start, table, accepting)
+        return ExtendedDFA(
+            states=set(table),
+            input_symbols=set(self.input_symbols),
+            transitions=table,
+            initial_state=start,
+            final_states=accepting,
+            allow_partial=not complete,
+        )
+
+    # ------------------------------------------------------------------
     # 32. Minimisation
     # ------------------------------------------------------------------
 
