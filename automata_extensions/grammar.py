@@ -1,399 +1,765 @@
-from collections import deque
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+"""Grammaires, grammaires régulières et arbres de dérivation (n°55, n°56).
 
-from ._core import fresh_state, ordered, render_dot
+Une grammaire est un quadruplet immuable (V, T, P, S). Les productions
+sont des couples ``(variable, membre droit)`` où le membre droit est un
+tuple de symboles ; le tuple vide représente ε.
 
-Production = Tuple[str, Tuple[str, ...]]
+- ``ContextFreeGrammar`` : analyse d'un mot (arbre de dérivation),
+  dérivations gauche et droite, variables annulables, rendement minimal.
+- ``RegularGrammar`` : grammaire linéaire à droite ou à gauche,
+  convertible en automate (n°55) ; la conversion inverse est dans
+  ``fa.mixins.grammaire``.
+
+Référence : Hopcroft, Motwani et Ullman, *Introduction to Automata
+Theory, Languages, and Computation*, chapitres 4 à 6.
+"""
+
+from dataclasses import dataclass
+from typing import (
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
+
+Symbol = str
+Rhs = Tuple[Symbol, ...]
+Production = Tuple[Symbol, Rhs]
+
+EPSILON = "ε"
 
 
+# ----------------------------------------------------------------------
+# Arbres de dérivation (n°56)
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
 class Leaf:
-    """Terminal leaf of a parse tree (an empty symbol stands for epsilon)."""
+    """Feuille : un terminal, ou ``ε`` pour une production vide."""
 
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-
-    def __str__(self) -> str:
-        return self.symbol if self.symbol else 'ε'
+    symbol: Symbol
 
 
+@dataclass(frozen=True)
 class Node:
-    """Internal node of a parse tree labelled by a variable."""
+    """Nœud interne : une variable et les enfants de sa production."""
 
-    def __init__(self, label: str, children: Optional[List[Any]] = None) -> None:
-        self.label = label
-        self.children = list(children or [])
-
-    def __str__(self) -> str:
-        if not self.children:
-            return self.label
-        return '%s(%s)' % (self.label, ' '.join(str(c) for c in self.children))
+    symbol: Symbol
+    children: Tuple[Union["Node", Leaf], ...]
 
 
+Tree = Union[Node, Leaf]
+
+
+@dataclass(frozen=True)
 class ParseTree:
-    """Derivation tree of a word in a grammar."""
+    """Arbre de dérivation d'un mot dans une grammaire (n°56)."""
 
-    def __init__(self, root: Node) -> None:
-        self.root = root
+    root: Node
 
     def word(self) -> str:
-        """Concatenation of the leaves. Complexity: O(n)."""
-        out: List[str] = []
+        """Mot dérivé : les feuilles de gauche à droite, sans ``ε``.
 
-        def visit(node):
-            if isinstance(node, Leaf):
-                out.append(node.symbol)
-            else:
-                for child in node.children:
-                    visit(child)
+        Returns
+        -------
+        str
 
-        visit(self.root)
-        return ''.join(out)
+        Complexity
+        ----------
+        O(n) pour n nœuds.
+        """
+        return "".join(
+            leaf.symbol for leaf in _leaves(self.root)
+            if leaf.symbol != EPSILON
+        )
 
     def depth(self) -> int:
-        """Height of the tree. Complexity: O(n)."""
+        """Hauteur de l'arbre, en nombre d'arêtes (0 pour une feuille).
 
-        def height(node):
-            if isinstance(node, Leaf) or not node.children:
-                return 0
-            return 1 + max(height(c) for c in node.children)
+        Returns
+        -------
+        int
 
-        return height(self.root)
+        Complexity
+        ----------
+        O(n).
+        """
+        return _height(self.root)
+
+    def size(self) -> int:
+        """Nombre de nœuds (feuilles comprises).
+
+        Returns
+        -------
+        int
+
+        Complexity
+        ----------
+        O(n).
+        """
+        return _count(self.root)
 
     def productions(self) -> List[Production]:
-        """Productions used, in preorder. Complexity: O(n)."""
-        out: List[Production] = []
+        """Productions utilisées, dans l'ordre du parcours préfixe.
 
-        def visit(node):
+        Ce parcours est exactement la suite des productions d'une
+        dérivation gauche : ``tree_from_productions`` reconstruit
+        l'arbre à partir d'elle.
+
+        Returns
+        -------
+        list of (str, tuple of str)
+
+        Complexity
+        ----------
+        O(n).
+        """
+        found: List[Production] = []
+
+        def visit(node: Tree) -> None:
             if isinstance(node, Leaf):
                 return
-            rhs = tuple(c.symbol if isinstance(c, Leaf) else c.label for c in node.children)
-            out.append((node.label, tuple(s for s in rhs if s)))
-            for child in node.children:
-                visit(child)
+            kids = node.children
+            if len(kids) == 1 and kids[0] == Leaf(EPSILON):
+                found.append((node.symbol, ()))
+            else:
+                found.append((node.symbol, tuple(k.symbol for k in kids)))
+            for kid in kids:
+                visit(kid)
 
         visit(self.root)
-        return out
+        return found
 
     def to_dot(self) -> str:
-        """DOT description of the tree. Complexity: O(n)."""
-        lines = ['digraph tree {', '  node [shape=plaintext];']
+        """Écrire l'arbre au format DOT de Graphviz.
+
+        Returns
+        -------
+        str
+            Un ``digraph`` ; les variables sont des ellipses, les
+            feuilles des rectangles, les enfants gardent leur ordre.
+
+        Complexity
+        ----------
+        O(n).
+        """
+        lines = ["digraph tree {", "  ordering=out;"]
         counter = [0]
 
-        def visit(node):
-            ident = 'n%d' % counter[0]
+        def visit(node: Tree) -> str:
+            name = f"n{counter[0]}"
             counter[0] += 1
-            text = str(node) if isinstance(node, Leaf) else node.label
-            text = text.replace('\\', '\\\\').replace('"', '\\"')
-            lines.append('  %s [label="%s"];' % (ident, text))
+            label = node.symbol.replace("\\", "\\\\").replace('"', '\\"')
+            shape = "box" if isinstance(node, Leaf) else "ellipse"
+            lines.append(f'  {name} [label="{label}", shape={shape}];')
             if isinstance(node, Node):
-                for child in node.children:
-                    lines.append('  %s -> %s;' % (ident, visit(child)))
-            return ident
+                for kid in node.children:
+                    lines.append(f"  {name} -> {visit(kid)};")
+            return name
 
         visit(self.root)
-        lines.append('}')
-        return '\n'.join(lines)
-
-    def to_svg(self) -> str:
-        """SVG text of the tree (requires Graphviz)."""
-        return render_dot(self.to_dot(), 'svg').decode('utf-8')
-
-    def draw(self, path: str) -> None:
-        """Write the tree to a file whose extension (svg, pdf, png, dot) gives the format."""
-        extension = path.rsplit('.', 1)[-1].lower()
-        if extension == 'dot':
-            data = self.to_dot().encode('utf-8')
-        else:
-            data = render_dot(self.to_dot(), extension)
-        with open(path, 'wb') as handle:
-            handle.write(data)
+        lines.append("}")
+        return "\n".join(lines)
 
     def __str__(self) -> str:
-        return str(self.root)
+        return _show(self.root)
+
+
+def _leaves(node: Tree) -> List[Leaf]:
+    if isinstance(node, Leaf):
+        return [node]
+    return [leaf for kid in node.children for leaf in _leaves(kid)]
+
+
+def _height(node: Tree) -> int:
+    if isinstance(node, Leaf):
+        return 0
+    return 1 + max(_height(kid) for kid in node.children)
+
+
+def _count(node: Tree) -> int:
+    if isinstance(node, Leaf):
+        return 1
+    return 1 + sum(_count(kid) for kid in node.children)
+
+
+def _show(node: Tree) -> str:
+    if isinstance(node, Leaf):
+        return node.symbol
+    return node.symbol + "(" + " ".join(_show(k) for k in node.children) + ")"
+
+
+# ----------------------------------------------------------------------
+# Grammaires
+# ----------------------------------------------------------------------
 
 
 class Grammar:
-    """Immutable grammar (V, T, P, S)."""
+    """Grammaire immuable (V, T, P, S)."""
+
+    __slots__ = ("variables", "terminals", "productions", "start")
 
     def __init__(
         self,
-        variables: Iterable[str],
-        terminals: Iterable[str],
-        productions: Iterable[Production],
-        start: str,
+        variables: Iterable[Symbol],
+        terminals: Iterable[Symbol],
+        productions: Iterable[Tuple[Symbol, Iterable[Symbol]]],
+        start: Symbol,
     ) -> None:
-        object.__setattr__(self, 'variables', frozenset(variables))
-        object.__setattr__(self, 'terminals', frozenset(terminals))
-        object.__setattr__(
-            self, 'productions', frozenset((lhs, tuple(rhs)) for lhs, rhs in productions)
+        """Construire et valider une grammaire.
+
+        Raises
+        ------
+        ValueError
+            Variables et terminaux non disjoints, symbole de production
+            inconnu, ``ε`` utilisé comme symbole, ou axiome inconnu.
+        """
+        variables = frozenset(variables)
+        terminals = frozenset(terminals)
+        if variables & terminals:
+            raise ValueError("Variables et terminaux doivent être disjoints.")
+        if EPSILON in variables | terminals:
+            raise ValueError("« ε » est réservé au mot vide.")
+        rules: List[Production] = []
+        for lhs, rhs in productions:
+            rhs = tuple(rhs)
+            if lhs not in variables:
+                raise ValueError(f"Partie gauche inconnue : {lhs!r}")
+            unknown = [s for s in rhs if s not in variables | terminals]
+            if unknown:
+                raise ValueError(f"Symboles inconnus : {unknown}")
+            if (lhs, rhs) not in rules:
+                rules.append((lhs, rhs))
+        if start not in variables:
+            raise ValueError(f"Axiome inconnu : {start!r}")
+        object.__setattr__(self, "variables", variables)
+        object.__setattr__(self, "terminals", terminals)
+        object.__setattr__(self, "productions", tuple(rules))
+        object.__setattr__(self, "start", start)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("Les grammaires sont immuables.")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("Les grammaires sont immuables.")
+
+    def _key(self) -> Tuple:
+        return (
+            self.variables,
+            self.terminals,
+            frozenset(self.productions),
+            self.start,
         )
-        object.__setattr__(self, 'start', start)
-        self._validate()
 
-    def __setattr__(self, name: str, value: Any) -> None:
-        raise AttributeError('grammars are immutable')
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Grammar) and self._key() == other._key()
 
-    def _validate(self) -> None:
-        if self.variables & self.terminals:
-            raise ValueError('variables and terminals must be disjoint')
-        if self.start not in self.variables:
-            raise ValueError('the start symbol must be a variable')
-        symbols = self.variables | self.terminals
-        for lhs, rhs in self.productions:
-            if lhs not in self.variables:
-                raise ValueError('left-hand side must be a variable: %r' % (lhs,))
-            for symbol in rhs:
-                if symbol not in symbols:
-                    raise ValueError('unknown symbol: %r' % (symbol,))
+    def __hash__(self) -> int:
+        return hash(self._key())
 
-    def rules_for(self, variable: str) -> List[Production]:
-        """Productions whose left-hand side is variable."""
-        return [p for p in ordered(self.productions) if p[0] == variable]
+    @classmethod
+    def from_text(cls, text: str, start: Optional[str] = None) -> "Grammar":
+        """Lire une grammaire écrite ligne à ligne, ``S -> aSb | ε``.
+
+        Chaque symbole est un caractère. Les parties gauches sont les
+        variables, tous les autres symboles sont des terminaux ; les
+        espaces sont ignorés et ``ε`` (ou une alternative vide) désigne
+        le mot vide.
+
+        Parameters
+        ----------
+        text : une règle par ligne (alternatives séparées par ``|``).
+        start : axiome ; par défaut, la partie gauche de la 1re ligne.
+
+        Returns
+        -------
+        Grammar
+            Instance de la classe appelante.
+
+        Raises
+        ------
+        ValueError
+            Ligne sans ``->``, partie gauche qui n'est pas un caractère,
+            texte vide.
+
+        Complexity
+        ----------
+        O(n) pour un texte de n caractères.
+        """
+        rules: List[Production] = []
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            if "->" not in line:
+                raise ValueError(f"Règle sans « -> » : {line!r}")
+            left, right = line.split("->", 1)
+            left = left.strip()
+            if len(left) != 1:
+                raise ValueError(f"Partie gauche invalide : {left!r}")
+            for alternative in right.split("|"):
+                symbols = alternative.replace(" ", "").replace(EPSILON, "")
+                rules.append((left, tuple(symbols)))
+        if not rules:
+            raise ValueError("Grammaire vide.")
+        variables = {lhs for lhs, _ in rules}
+        terminals = {s for _, rhs in rules for s in rhs} - variables
+        return cls(variables, terminals, rules, start or rules[0][0])
 
     def to_text(self) -> str:
-        """Textual form with one line per variable."""
+        """Écrire la grammaire, une ligne par variable.
+
+        Returns
+        -------
+        str
+            Symboles séparés par des espaces, ``ε`` pour le mot vide ;
+            les variables sont dans l'ordre de leur première production.
+
+        Complexity
+        ----------
+        O(|P|).
+        """
+        order: List[Symbol] = []
+        for lhs, _ in self.productions:
+            if lhs not in order:
+                order.append(lhs)
         lines = []
-        for variable in [self.start] + [v for v in ordered(self.variables) if v != self.start]:
-            rules = self.rules_for(variable)
-            if rules:
-                bodies = [' '.join(rhs) if rhs else 'ε' for _, rhs in rules]
-                lines.append('%s -> %s' % (variable, ' | '.join(bodies)))
-        return '\n'.join(lines)
+        for variable in order:
+            alternatives = [
+                " ".join(rhs) if rhs else EPSILON
+                for lhs, rhs in self.productions
+                if lhs == variable
+            ]
+            lines.append(f"{variable} -> " + " | ".join(alternatives))
+        return "\n".join(lines)
 
     def __str__(self) -> str:
         return self.to_text()
 
-    def __repr__(self) -> str:
-        return '%s(start=%r, %d productions)' % (
-            type(self).__name__,
-            self.start,
-            len(self.productions),
-        )
-
-    def __eq__(self, other: object) -> bool:
-        return (
-            type(self) is type(other)
-            and self.variables == other.variables
-            and self.terminals == other.terminals
-            and self.productions == other.productions
-            and self.start == other.start
-        )
-
-    def __hash__(self) -> int:
-        return hash((self.variables, self.terminals, self.productions, self.start))
-
-
-class ContextFreeGrammar(Grammar):
-    """Context-free grammar with derivations, parsing and parse trees."""
-
-    @classmethod
-    def from_text(cls, text: str, start: Optional[str] = None) -> 'ContextFreeGrammar':
-        """Build a grammar from lines such as 'S -> aSb | ε'. Symbols are single characters."""
-        rules: List[Tuple[str, List[str]]] = []
-        for line in text.strip().splitlines():
-            if not line.strip():
-                continue
-            left, right = line.split('->')
-            for body in right.split('|'):
-                body = ''.join(body.split())
-                rules.append((left.strip(), [] if body in ('', 'ε') else list(body)))
-        variables = {lhs for lhs, _ in rules}
-        terminals = {s for _, rhs in rules for s in rhs if s not in variables}
-        first = start if start is not None else rules[0][0]
-        return cls(variables, terminals, [(l, tuple(r)) for l, r in rules], first)
-
-    def nullable_variables(self) -> FrozenSet[str]:
-        """Variables deriving the empty word. Complexity: O(|P|^2)."""
-        nullable: Set[str] = set()
-        changed = True
-        while changed:
-            changed = False
-            for lhs, rhs in self.productions:
-                if lhs not in nullable and all(s in nullable for s in rhs):
-                    nullable.add(lhs)
-                    changed = True
-        return frozenset(nullable)
-
-    def min_yield(self) -> Dict[str, float]:
-        """Length of the shortest terminal word derived by each variable (inf if none)."""
-        inf = float('inf')
-        best = {v: inf for v in self.variables}
-        changed = True
-        while changed:
-            changed = False
-            for lhs, rhs in self.productions:
-                total = sum(1 if s in self.terminals else best[s] for s in rhs)
-                if total < best[lhs]:
-                    best[lhs] = total
-                    changed = True
-        return best
-
-    def _derivation(self, word: Iterable[str], leftmost: bool):
-        target = tuple(word)
-        best = self.min_yield()
-        longest = max([len(rhs) for _, rhs in self.productions] + [1])
-        cap = len(target) + longest * (len(self.variables) + 1)
-
-        def weight(form):
-            return sum(1 if s in self.terminals else best[s] for s in form)
-
-        def viable(form):
-            if weight(form) > len(target):
-                return False
-            if len(form) > cap:
-                return False
-            indices = range(len(form)) if leftmost else range(len(form) - 1, -1, -1)
-            matched = []
-            for i in indices:
-                if form[i] in self.variables:
-                    break
-                matched.append(form[i])
-            if leftmost:
-                return tuple(matched) == target[: len(matched)]
-            return tuple(reversed(matched)) == target[len(target) - len(matched):]
-
-        start = (self.start,)
-        if not viable(start):
-            return None
-        parents: Dict[Tuple[str, ...], Any] = {start: None}
-        queue = deque([start])
-        while queue:
-            form = queue.popleft()
-            if form == target:
-                steps = []
-                node = form
-                while parents[node] is not None:
-                    node, production = parents[node]
-                    steps.append(production)
-                steps.reverse()
-                return steps
-            positions = [i for i, s in enumerate(form) if s in self.variables]
-            if not positions:
-                continue
-            index = positions[0] if leftmost else positions[-1]
-            for production in self.rules_for(form[index]):
-                new = form[:index] + production[1] + form[index + 1:]
-                if new not in parents and viable(new):
-                    parents[new] = (form, production)
-                    queue.append(new)
-        return None
-
-    def leftmost_derivation(self, word: Iterable[str]) -> Optional[List[Tuple[str, ...]]]:
-        """Sentential forms of a leftmost derivation of word, or None.
-
-        The search is bounded: forms longer than |w| + max|rhs| (|V|+1) are discarded.
-        """
-        steps = self._derivation(word, True)
-        if steps is None:
-            return None
-        form = (self.start,)
-        forms = [form]
-        for lhs, rhs in steps:
-            index = next(i for i, s in enumerate(form) if s in self.variables)
-            form = form[:index] + rhs + form[index + 1:]
-            forms.append(form)
-        return forms
-
-    def rightmost_derivation(self, word: Iterable[str]) -> Optional[List[Tuple[str, ...]]]:
-        """Sentential forms of a rightmost derivation of word, or None."""
-        steps = self._derivation(word, False)
-        if steps is None:
-            return None
-        form = (self.start,)
-        forms = [form]
-        for lhs, rhs in steps:
-            index = max(i for i, s in enumerate(form) if s in self.variables)
-            form = form[:index] + rhs + form[index + 1:]
-            forms.append(form)
-        return forms
-
-    def derive(self, word: Iterable[str]) -> Optional[List[Tuple[str, ...]]]:
-        """Alias of leftmost_derivation."""
-        return self.leftmost_derivation(word)
-
-    def generates(self, word: Iterable[str]) -> bool:
-        """Test whether the grammar generates the word."""
-        return self._derivation(word, True) is not None
-
-    def parse(self, word: Iterable[str]) -> Optional[ParseTree]:
-        """Parse tree of a leftmost derivation of word, or None."""
-        steps = self._derivation(word, True)
-        if steps is None:
-            return None
-        root = Node(self.start)
-        frontier: List[Any] = [root]
-        for lhs, rhs in steps:
-            index = next(i for i, n in enumerate(frontier) if isinstance(n, Node))
-            node = frontier[index]
-            if rhs:
-                children = [Node(s) if s in self.variables else Leaf(s) for s in rhs]
-            else:
-                children = [Leaf('')]
-            node.children = children
-            frontier[index: index + 1] = [c for c in children if not isinstance(c, Leaf) or c.symbol]
-        return ParseTree(root)
-
-
-class RegularGrammar(ContextFreeGrammar):
-    """Right-linear or left-linear grammar convertible to an NFA."""
-
-    def _validate(self) -> None:
-        super()._validate()
-        if not (self.is_right_linear() or self.is_left_linear()):
-            raise ValueError('grammar is neither right-linear nor left-linear')
-
     def is_right_linear(self) -> bool:
-        """Every variable occurs only in last position of a right-hand side."""
+        """Toutes les productions sont de la forme A → w ou A → w B.
+
+        Returns
+        -------
+        bool
+            ``w`` est un mot de terminaux (éventuellement vide), ``B``
+            une variable.
+
+        Complexity
+        ----------
+        O(|P|).
+        """
         return all(
-            all(s in self.terminals for s in rhs[:-1]) for _, rhs in self.productions
+            all(s in self.terminals for s in rhs[:-1])
+            for _, rhs in self.productions
         )
 
     def is_left_linear(self) -> bool:
-        """Every variable occurs only in first position of a right-hand side."""
+        """Toutes les productions sont de la forme A → w ou A → B w.
+
+        Returns
+        -------
+        bool
+
+        Complexity
+        ----------
+        O(|P|).
+        """
         return all(
-            all(s in self.terminals for s in rhs[1:]) for _, rhs in self.productions
+            all(s in self.terminals for s in rhs[1:])
+            for _, rhs in self.productions
         )
 
-    def _right_nfa(self):
-        from ._core import build_nfa
 
-        final = fresh_state(self.variables, 'F')
-        states: Set[str] = set(self.variables) | {final}
-        moves: Dict[Tuple[str, str], Set[str]] = {}
-        for lhs, rhs in ordered(self.productions):
-            symbols = list(rhs)
-            target = final
-            if symbols and symbols[-1] in self.variables:
-                target = symbols.pop()
-            if not symbols:
-                moves.setdefault((lhs, ''), set()).add(target)
-                continue
-            current = lhs
-            for position, terminal in enumerate(symbols):
-                if position == len(symbols) - 1:
-                    following = target
-                else:
-                    following = fresh_state(states, '_%d' % len(states))
-                    states.add(following)
-                moves.setdefault((current, terminal), set()).add(following)
-                current = following
-        return build_nfa(states, self.terminals, moves, self.start, {final})
+class ContextFreeGrammar(Grammar):
+    """Grammaire hors-contexte : analyse, dérivations, arbres (n°56)."""
 
-    def to_nfa(self):
-        """NFA recognizing the language of the grammar.
+    __slots__ = ()
 
-        Complexity: O(|P| * max|rhs|)
+    def _chart(self, word: Sequence[Symbol]) -> Dict[Tuple, Tuple]:
+        """Tableau d'analyse : pour chaque (variable, i, j) dérivant
+        ``word[i:j]``, la production choisie et les bornes de ses
+        symboles. Un témoin n'est ajouté que si ses enfants le sont déjà,
+        donc les arbres sont finis même avec des cycles A ⇒ A."""
+        chart: Dict[Tuple, Tuple] = {}
+        size = len(word)
+        for length in range(size + 1):
+            for i in range(size - length + 1):
+                j = i + length
+                changed = True
+                while changed:
+                    changed = False
+                    for index, (lhs, rhs) in enumerate(self.productions):
+                        if (lhs, i, j) in chart:
+                            continue
+                        cuts = self._cuts(rhs, word, i, j, chart)
+                        if cuts is not None:
+                            chart[(lhs, i, j)] = (index, cuts)
+                            changed = True
+        return chart
+
+    def _cuts(
+        self, rhs: Rhs, word: Sequence[Symbol], i: int, j: int, chart: Dict
+    ) -> Optional[Tuple[int, ...]]:
+        """Bornes (i = b0 ≤ … ≤ bk = j) découpant ``word[i:j]`` selon
+        ``rhs``, ou ``None``."""
+
+        def search(position: int, at: int) -> Optional[Tuple[int, ...]]:
+            if position == len(rhs):
+                return (at,) if at == j else None
+            symbol = rhs[position]
+            if symbol in self.terminals:
+                if at < j and word[at] == symbol:
+                    rest = search(position + 1, at + 1)
+                    return None if rest is None else (at,) + rest
+                return None
+            for end in range(at, j + 1):
+                if (symbol, at, end) in chart:
+                    rest = search(position + 1, end)
+                    if rest is not None:
+                        return (at,) + rest
+            return None
+
+        return search(0, i)
+
+    def parse(self, word: Iterable[Symbol]) -> Optional[ParseTree]:
+        """Construire un arbre de dérivation du mot (n°56).
+
+        Analyse par programmation dynamique sur tous les facteurs du mot,
+        valable pour toute grammaire hors-contexte (productions ε,
+        règles unité, récursivité gauche, cycles). Parmi plusieurs arbres
+        possibles, on prend le premier dans l'ordre des productions.
+
+        Parameters
+        ----------
+        word : suite de terminaux (une chaîne ou un itérable de symboles).
+
+        Returns
+        -------
+        ParseTree or None
+            ``None`` si la grammaire ne génère pas le mot.
+
+        Complexity
+        ----------
+        O(n³ · |P| · n^(k-1)) pour un mot de longueur n et des membres
+        droits de longueur au plus k.
+
+        References
+        ----------
+        Cocke–Younger–Kasami ; Hopcroft, Motwani & Ullman, chapitre 7.
         """
-        if self.is_right_linear():
-            return self._right_nfa()
-        mirrored = RegularGrammar(
+        symbols = tuple(word)
+        chart = self._chart(symbols)
+        if (self.start, 0, len(symbols)) not in chart:
+            return None
+
+        def build(variable: Symbol, i: int, j: int) -> Node:
+            index, cuts = chart[(variable, i, j)]
+            rhs = self.productions[index][1]
+            if not rhs:
+                return Node(variable, (Leaf(EPSILON),))
+            kids: List[Tree] = []
+            for position, symbol in enumerate(rhs):
+                if symbol in self.terminals:
+                    kids.append(Leaf(symbol))
+                else:
+                    kids.append(
+                        build(symbol, cuts[position], cuts[position + 1])
+                    )
+            return Node(variable, tuple(kids))
+
+        return ParseTree(build(self.start, 0, len(symbols)))
+
+    def generates(self, word: Iterable[Symbol]) -> bool:
+        """Dire si la grammaire génère le mot.
+
+        Returns
+        -------
+        bool
+
+        Complexity
+        ----------
+        Celle de ``parse``.
+        """
+        return self.parse(word) is not None
+
+    def tree_from_productions(
+        self, rules: Iterable[Tuple[Symbol, Iterable[Symbol]]]
+    ) -> ParseTree:
+        """Reconstruire l'arbre d'une dérivation gauche (n°56).
+
+        Parameters
+        ----------
+        rules : productions appliquées, dans l'ordre d'une dérivation
+            gauche à partir de l'axiome (c'est l'ordre de
+            ``ParseTree.productions``).
+
+        Returns
+        -------
+        ParseTree
+
+        Raises
+        ------
+        ValueError
+            Production absente de la grammaire ou qui ne s'applique pas à
+            la variable la plus à gauche, suite trop courte ou trop
+            longue.
+
+        Complexity
+        ----------
+        O(n) pour n productions.
+        """
+        sequence = [(lhs, tuple(rhs)) for lhs, rhs in rules]
+        position = [0]
+
+        def build(symbol: Symbol) -> Tree:
+            if symbol in self.terminals:
+                return Leaf(symbol)
+            if position[0] >= len(sequence):
+                raise ValueError("Dérivation trop courte.")
+            rule = sequence[position[0]]
+            position[0] += 1
+            if rule not in self.productions:
+                raise ValueError(f"Production inconnue : {rule!r}")
+            if rule[0] != symbol:
+                raise ValueError(
+                    f"{rule!r} ne s'applique pas à la variable {symbol!r}."
+                )
+            kids = tuple(build(s) for s in rule[1]) or (Leaf(EPSILON),)
+            return Node(symbol, kids)
+
+        root = build(self.start)
+        if position[0] != len(sequence):
+            raise ValueError("Dérivation trop longue.")
+        return ParseTree(root)  # type: ignore[arg-type]
+
+    def _derivation(
+        self, word: Iterable[Symbol], rightmost: bool
+    ) -> Optional[List[Rhs]]:
+        tree = self.parse(word)
+        if tree is None:
+            return None
+        form: List[Tree] = [tree.root]
+        steps: List[Rhs] = [(tree.root.symbol,)]
+        while any(isinstance(x, Node) for x in form):
+            places = [k for k, x in enumerate(form) if isinstance(x, Node)]
+            k = places[-1] if rightmost else places[0]
+            node = form[k]
+            assert isinstance(node, Node)
+            form[k:k + 1] = [
+                kid for kid in node.children if kid != Leaf(EPSILON)
+            ]
+            steps.append(tuple(x.symbol for x in form))
+        return steps
+
+    def leftmost_derivation(self, word: Iterable[Symbol]) -> Optional[List[Rhs]]:
+        """Dérivation gauche du mot : formes sentencielles successives.
+
+        À chaque pas, la variable la plus à gauche est remplacée par le
+        membre droit d'une de ses productions.
+
+        Returns
+        -------
+        list of tuple, or None
+            De ``(axiome,)`` jusqu'au mot ; ``None`` s'il n'est pas
+            généré.
+
+        Complexity
+        ----------
+        Celle de ``parse``.
+        """
+        return self._derivation(word, False)
+
+    def rightmost_derivation(
+        self, word: Iterable[Symbol]
+    ) -> Optional[List[Rhs]]:
+        """Dérivation droite du mot (variable la plus à droite d'abord).
+
+        Returns
+        -------
+        list of tuple, or None
+
+        Complexity
+        ----------
+        Celle de ``parse``.
+        """
+        return self._derivation(word, True)
+
+    def derive(self, word: Iterable[Symbol]) -> Optional[List[Rhs]]:
+        """Synonyme de ``leftmost_derivation``."""
+        return self.leftmost_derivation(word)
+
+    def nullable_variables(self) -> FrozenSet[Symbol]:
+        """Variables qui dérivent le mot vide.
+
+        Returns
+        -------
+        frozenset of str
+
+        Complexity
+        ----------
+        O(|V| · |P|).
+        """
+        found: set = set()
+        changed = True
+        while changed:
+            changed = False
+            for lhs, rhs in self.productions:
+                if lhs not in found and all(s in found for s in rhs):
+                    found.add(lhs)
+                    changed = True
+        return frozenset(found)
+
+    def min_yield(self) -> Dict[Symbol, float]:
+        """Longueur du plus court mot dérivé de chaque variable.
+
+        Returns
+        -------
+        dict
+            ``float('inf')`` pour une variable improductive.
+
+        Complexity
+        ----------
+        O(|V| · |P| · k) pour des membres droits de longueur au plus k.
+        """
+        best = {v: float("inf") for v in self.variables}
+        changed = True
+        while changed:
+            changed = False
+            for lhs, rhs in self.productions:
+                cost = sum(1 if s in self.terminals else best[s] for s in rhs)
+                if cost < best[lhs]:
+                    best[lhs] = cost
+                    changed = True
+        return best
+
+
+class RegularGrammar(ContextFreeGrammar):
+    """Grammaire linéaire à droite ou à gauche (n°55)."""
+
+    __slots__ = ()
+
+    def __init__(
+        self,
+        variables: Iterable[Symbol],
+        terminals: Iterable[Symbol],
+        productions: Iterable[Tuple[Symbol, Iterable[Symbol]]],
+        start: Symbol,
+    ) -> None:
+        """Construire la grammaire ; elle doit être linéaire d'un côté.
+
+        Raises
+        ------
+        ValueError
+            Si elle n'est ni linéaire à droite ni linéaire à gauche, ou
+            en cas d'erreur de validation de ``Grammar``.
+        """
+        super().__init__(variables, terminals, productions, start)
+        if not (self.is_right_linear() or self.is_left_linear()):
+            raise ValueError(
+                "La grammaire n'est ni linéaire à droite ni à gauche."
+            )
+
+    def _mirror(self) -> "RegularGrammar":
+        """Grammaire du langage miroir (membres droits retournés)."""
+        return RegularGrammar(
             self.variables,
             self.terminals,
-            [(lhs, tuple(reversed(rhs))) for lhs, rhs in self.productions],
+            [(lhs, rhs[::-1]) for lhs, rhs in self.productions],
             self.start,
         )
-        return mirrored._right_nfa().reverse()
+
+    def _right_linear_nfa(self):
+        """NFA d'une grammaire linéaire à droite : un état par variable,
+        un état final, des états intermédiaires pour les mots."""
+        from .fa import ExtendedNFA
+
+        used = set(self.variables)
+
+        def fresh(base: str) -> str:
+            name, number = base, 0
+            while name in used:
+                number += 1
+                name = f"{base}.{number}"
+            used.add(name)
+            return name
+
+        final = fresh("$")
+        table: Dict[str, Dict[str, set]] = {v: {} for v in self.variables}
+        table[final] = {}
+
+        def link(source: str, label: str, target: str) -> None:
+            table.setdefault(source, {}).setdefault(label, set()).add(target)
+
+        for lhs, rhs in self.productions:
+            if rhs and rhs[-1] in self.variables:
+                letters, target = rhs[:-1], rhs[-1]
+            else:
+                letters, target = rhs, final
+            current = lhs
+            for letter in letters[:-1]:
+                middle = fresh(lhs)
+                table[middle] = {}
+                link(current, letter, middle)
+                current = middle
+            link(current, letters[-1] if letters else "", target)
+        return ExtendedNFA(
+            states=set(table),
+            input_symbols=set(self.terminals),
+            transitions=table,
+            initial_state=self.start,
+            final_states={final},
+        )
+
+    def to_nfa(self):
+        """Construire un NFA reconnaissant le langage de la grammaire (n°55).
+
+        Grammaire linéaire à droite : un état par variable plus un état
+        final ; A → w B devient un chemin de A à B qui lit w (ε si w est
+        vide), A → w un chemin de A à l'état final. Grammaire linéaire à
+        gauche : on construit l'automate de la grammaire miroir (membres
+        droits retournés), puis on le retourne.
+
+        Returns
+        -------
+        ExtendedNFA
+            ε-NFA de même langage.
+
+        Complexity
+        ----------
+        O(|P| + |V| + somme des longueurs des membres droits).
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, section 3.3.
+        """
+        if self.is_right_linear():
+            return self._right_linear_nfa()
+        return self._mirror()._right_linear_nfa().reverse()
 
     def to_dfa(self):
-        """Minimal DFA recognizing the language of the grammar."""
+        """Construire le DFA minimal complet du langage (n°55).
+
+        Returns
+        -------
+        ExtendedDFA
+
+        Complexity
+        ----------
+        O(2^n) au pire pour n états du NFA (déterminisation).
+        """
         return self.to_nfa().minimize()
+
+
+__all__ = [
+    "ContextFreeGrammar",
+    "Grammar",
+    "Leaf",
+    "Node",
+    "ParseTree",
+    "RegularGrammar",
+]

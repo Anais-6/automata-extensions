@@ -19,6 +19,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from automata.fa.gnfa import GNFA
 
+from .vers_regex import VersRegexMixin
+
 State = Any
 Labels = Dict[Tuple[State, State], Any]
 
@@ -115,8 +117,8 @@ def _label(expr: Tuple) -> Optional[str]:
     return None if expr == EMPTY else _write(expr)
 
 
-class EliminationMixin:
-    """Élimination d'états d'un automate normalisé."""
+class EliminationMixin(VersRegexMixin):
+    """Élimination d'états d'un automate normalisé (et conversion en regex)."""
 
     def _normalized(self) -> Tuple[List[State], Labels, State, State]:
         """(états, étiquettes, initial, final) de la forme normalisée.
