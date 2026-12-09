@@ -16,7 +16,10 @@ from typing import Any, Dict, FrozenSet, List, Set
 from automata.fa.dfa import DFA
 
 from .analyse import EPSILON
+from .monoides import MonoidesMixin
+from .morphismes import MorphismesMixin
 from .operations import relabel, subset_construction
+from .residuels import ResiduelsMixin
 
 State = Any
 
@@ -37,7 +40,7 @@ class _Dead:
 DEAD = _Dead()
 
 
-class LangagesMixin:
+class LangagesMixin(ResiduelsMixin, MorphismesMixin, MonoidesMixin):
     """Union, intersection, différence, concaténation, étoile, quotients."""
 
     # ------------------------------------------------------------------
