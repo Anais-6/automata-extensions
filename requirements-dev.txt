@@ -1,0 +1,18 @@
+-r requirements.txt
+
+# Tests
+pytest
+
+# Notebooks (exécutés par tests/test_notebooks.py)
+jupyter
+ipykernel
+nbformat
+nbclient
+ipython
+
+# Qualité du code
+pyflakes
+pycodestyle
+
+# Dessin Python optionnel (ExtendedFA.graph)
+graphviz

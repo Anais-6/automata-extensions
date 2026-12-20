@@ -1,0 +1,2 @@
+# Dépendance principale (version exacte utilisée pour le projet)
+automata-lib==9.2.0

@@ -5,14 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "automata-extensions"
 version = "1.0.0"
-description = "Extensions pédagogiques pour automata-lib 9.2.0 : algorithmes, expressions régulières, grammaires, monoïdes"
+description = "Extensions pédagogiques pour automata-lib 9.2.0 : 62 algorithmes, expressions régulières, grammaires, monoïdes"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Anais OUMEZIANE" }]
 dependencies = ["automata-lib==9.2.0"]
 
+[project.urls]
+"automata-lib (projet original)" = "https://github.com/caleb531/automata"
+
 [project.optional-dependencies]
-dev = ["pytest"]
-visual = ["graphviz"]
+dev = ["pytest", "jupyter", "ipykernel", "nbformat", "nbclient", "ipython", "pyflakes", "pycodestyle"]
 
 [tool.setuptools.packages.find]
 include = ["automata_extensions*"]
