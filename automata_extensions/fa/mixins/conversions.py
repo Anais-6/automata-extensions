@@ -1,148 +1,108 @@
-from typing import Any, Dict, FrozenSet, List, Tuple
+"""Conversions entre DFA, NFA et GNFA : ``to_dfa``, ``to_nfa``, ``to_gnfa``.
 
-from ...regex import (
-    EMPTY,
-    EPSILON,
-    Regex,
-    Symbol,
-    concat,
-    label_of,
-    parse,
-    star,
-    union,
-)
-from ..._core import (
-    Machine,
-    build_gnfa,
-    build_nfa,
-    fresh_state,
-    ordered,
-    rebuild,
-)
+Chaque méthode renvoie un automate étendu équivalent (même langage) du
+type demandé et ne modifie jamais l'automate de départ.
+
+Référence : Hopcroft, Motwani et Ullman, *Introduction to Automata
+Theory, Languages, and Computation*, chapitres 2 et 3.
+"""
+
+from typing import Any, Dict, Set
+
+State = Any
 
 
 class ConversionMixin:
-    """Conversions between DFA, NFA, GNFA and regular expressions."""
-
-    __slots__ = ()
-
-    def to_nfa(self):
-        """Equivalent NFA (Thompson construction for a GNFA).
-
-        Complexity: O(|Q| + |E|)
-        """
-        machine = Machine(self)
-        if machine.kind == 'gnfa':
-            return self.to_regex().to_nfa(self.input_symbols)
-        moves: Dict[Any, set] = {}
-        for q, a, r in machine.edges:
-            moves.setdefault((q, a), set()).add(r)
-        return build_nfa(machine.states, machine.alphabet, moves, machine.initial, machine.finals)
+    """Passage d'un type d'automate à un autre."""
 
     def to_dfa(self):
-        """Equivalent DFA (subset construction for NFA and GNFA).
+        """Automate déterministe équivalent.
 
-        Complexity: O(2^|Q| |Σ|)
+        Un DFA est copié tel quel (il peut rester partiel). Un NFA ou un
+        GNFA passe par la construction par sous-ensembles
+        (``determinize``) et donne un DFA complet.
+
+        Returns
+        -------
+        ExtendedDFA
+
+        Complexity
+        ----------
+        O(|Q|) pour un DFA ; O(2^|Q| · |Σ|) sinon.
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, section 2.3.5.
         """
-        machine = Machine(self)
-        if machine.kind == 'dfa':
-            return rebuild(machine, machine.states, machine.edges)
+        from ..dfa import ExtendedDFA
+
+        if isinstance(self, ExtendedDFA):
+            return self.copy()
         return self.determinize()
 
-    def _labelled_graph(
-        self, boundary: bool
-    ) -> Tuple[Dict[Tuple[Any, Any], Regex], FrozenSet[Any], Any, FrozenSet[Any]]:
-        machine = Machine(self)
-        labels: Dict[Tuple[Any, Any], Regex] = {}
+    def to_nfa(self):
+        """Automate non déterministe équivalent (ε-transitions permises).
 
-        def add(q, r, expr):
-            labels[(q, r)] = union(labels.get((q, r), EMPTY), expr)
+        Un DFA devient un NFA aux ensembles d'arrivée à un élément. Un
+        GNFA est ramené à un ε-NFA : chaque étiquette régulière est
+        remplacée par un petit NFA relié par des ε-transitions, ce qui
+        ajoute des états. Un NFA est copié.
 
-        for q, label, r in machine.edges:
-            if machine.kind == 'gnfa':
-                expr = parse(label)
-            elif label == '':
-                expr = EPSILON
-            else:
-                expr = Symbol(label)
-            add(q, r, expr)
-        states = set(machine.states)
-        if not boundary:
-            return labels, frozenset(states), machine.initial, machine.finals
-        start = fresh_state(states, 'start')
-        accept = fresh_state(states | {start}, 'accept')
-        add(start, machine.initial, EPSILON)
-        for f in machine.finals:
-            add(f, accept, EPSILON)
-        return labels, frozenset(states | {start, accept}), start, frozenset({accept})
+        Returns
+        -------
+        ExtendedNFA
 
-    def to_gnfa(self):
-        """GNFA with a fresh initial state and a fresh unique final state.
+        Complexity
+        ----------
+        O(|Q| + |E|) pour un DFA ou un NFA ; la taille des étiquettes
+        s'ajoute pour un GNFA.
 
-        Complexity: O(|Q|^2 + |E|)
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, section 3.2.3.
         """
-        machine = Machine(self)
-        if machine.kind == 'gnfa':
-            return rebuild(machine, machine.states, machine.edges)
-        labels, states, start, finals = self._labelled_graph(True)
-        text = {key: label_of(expr) for key, expr in labels.items()}
-        return build_gnfa(states, machine.alphabet, text, start, next(iter(finals)))
+        from ..nfa import ExtendedNFA
 
-    def eliminate_state(self, state: Any):
-        """GNFA obtained by eliminating one state that is neither initial nor final.
-
-        Complexity: O(|Q|^2)
-        """
-        gnfa = self.to_gnfa()
-        machine = Machine(gnfa)
-        if state not in machine.states:
-            raise ValueError('unknown state: %r' % (state,))
-        final = next(iter(machine.finals))
-        if state == machine.initial or state == final:
-            raise ValueError('cannot eliminate the initial or final state')
-        labels, states, _, _ = gnfa._labelled_graph(False)
-        labels = self._eliminate(dict(labels), state)
-        text = {key: label_of(expr) for key, expr in labels.items()}
-        return build_gnfa(
-            set(states) - {state}, machine.alphabet, text, machine.initial, final
+        edges, initial, finals = self._symbol_view()
+        states: Set[State] = set(self.states) | {initial} | set(finals)
+        for source, _, target in edges:
+            states.add(source)
+            states.add(target)
+        table: Dict[State, Dict[str, Set[State]]] = {q: {} for q in states}
+        for source, label, target in edges:
+            table[source].setdefault(label, set()).add(target)
+        return ExtendedNFA(
+            states=states,
+            input_symbols=set(self.input_symbols),
+            transitions=table,
+            initial_state=initial,
+            final_states=set(finals),
         )
 
-    @staticmethod
-    def _eliminate(labels: Dict[Tuple[Any, Any], Regex], q: Any) -> Dict[Tuple[Any, Any], Regex]:
-        incoming = {p: labels.pop((p, r)) for (p, r) in list(labels) if r == q and p != q}
-        outgoing = {r: labels.pop((p, r)) for (p, r) in list(labels) if p == q and r != q}
-        loop = star(labels.pop((q, q), EMPTY))
-        for p, e1 in incoming.items():
-            for r, e2 in outgoing.items():
-                labels[(p, r)] = union(labels.get((p, r), EMPTY), concat(e1, loop, e2))
-        return labels
+    def to_gnfa(self):
+        """GNFA normalisé équivalent.
 
-    def to_regex_elimination(self) -> Regex:
-        """Regular expression by successive elimination of states.
+        Un DFA ou un NFA reçoit un nouvel état initial et un nouvel état
+        final unique (reliés par ε aux anciens), et ses étiquettes
+        deviennent des expressions régulières. Un GNFA est déjà normalisé
+        et renvoyé tel quel.
 
-        Complexity: O(|Q|^3) operations on expressions
+        Returns
+        -------
+        ExtendedGNFA
+
+        Raises
+        ------
+        ValueError
+            Si un symbole de l'alphabet est réservé aux expressions
+            (voir ``eliminate_states``).
+
+        Complexity
+        ----------
+        O(|Q|² + |E|).
+
+        References
+        ----------
+        Hopcroft, Motwani & Ullman, section 3.2.1.
         """
-        labels, states, start, finals = self._labelled_graph(True)
-        accept = next(iter(finals))
-        remaining = [q for q in ordered(states) if q not in (start, accept)]
-        while remaining:
-            def cost(q):
-                ins = sum(1 for (p, r) in labels if r == q and p != q)
-                outs = sum(1 for (p, r) in labels if p == q and r != q)
-                return (ins * outs, repr(q))
-
-            q = min(remaining, key=cost)
-            remaining.remove(q)
-            labels = self._eliminate(labels, q)
-        return labels.get((start, accept), EMPTY).simplify()
-
-    def to_regex(self, method: str = 'elimination') -> Regex:
-        """Regular expression of the language ('elimination' or 'arden').
-
-        Complexity: O(|Q|^3) operations on expressions
-        """
-        if method == 'elimination':
-            return self.to_regex_elimination()
-        if method == 'arden':
-            return self.to_regex_arden()
-        raise ValueError('unknown method: %s' % method)
+        return self.eliminate_states([])

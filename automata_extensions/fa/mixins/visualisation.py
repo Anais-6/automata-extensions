@@ -14,11 +14,12 @@ Référence : documentation de Graphviz (langage DOT) et manuel de TikZ
 
 import html
 import math
+import os
 import re
 import shutil
 import subprocess
 from collections import deque
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 from xml.sax.saxutils import escape
 
 from automata.fa.gnfa import GNFA
@@ -395,7 +396,7 @@ class VisualisationMixin:
         """
         return self.render("png", path)
 
-    def save(self, path: str) -> None:
+    def save(self, path: Union[str, os.PathLike]) -> None:
         """Enregistrer le dessin ; le format suit l'extension du fichier.
 
         Extensions : ``dot``, ``tex`` (document LaTeX), ``svg``, ``pdf``,
@@ -410,6 +411,7 @@ class VisualisationMixin:
         ----------
         O(|Q|² + |E|), ou délégué à Graphviz.
         """
+        path = os.fspath(path)
         extension = path.rsplit(".", 1)[-1].lower() if "." in path else ""
         if extension == "dot":
             with open(path, "w", encoding="utf-8") as handle:

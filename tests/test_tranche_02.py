@@ -988,4 +988,3 @@ def test_20_does_not_modify_automaton():
     before = snapshot(machine)
     machine.is_complete()
     assert snapshot(machine) == before
-

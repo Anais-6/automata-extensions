@@ -49,10 +49,6 @@ def lang(machine, alphabet="ab", length=6):
     )
 
 
-
-
-
-
 def only_a():
     """DFA sur {a} : mots de longueur paire."""
     return dfa({"0": {"a": "1"}, "1": {"a": "0"}}, {"0"}, symbols="a")
@@ -115,8 +111,6 @@ def test_42_nfa_states_are_tagged():
 def test_42_nfa_final_states_are_the_union_of_the_finals():
     result = nondet().union(eps())
     assert result.final_states == {(0, "1"), (1, "2")}
-
-
 
 
 def test_42_is_commutative_on_languages():
@@ -214,8 +208,6 @@ def test_42_product_size_is_bounded():
                 (len(two.states) + 1)
 
 
-
-
 def test_42_random_pairs():
     for first, second in random_pairs():
         assert lang(first.union(second), "ab", 5) == \
@@ -259,8 +251,6 @@ def test_43_is_commutative_on_languages():
     for first, second in PAIRS:
         assert lang(first().intersection(second())) == \
             lang(second().intersection(first()))
-
-
 
 
 def test_43_with_empty_language_is_empty():
@@ -323,8 +313,6 @@ def test_43_de_morgan_with_difference():
         assert inter == lang(one.difference(one.difference(two)))
 
 
-
-
 def test_43_random_pairs():
     for first, second in random_pairs():
         assert lang(first.intersection(second), "ab", 5) == \
@@ -368,8 +356,6 @@ def test_44_difference_with_empty_language_is_neutral():
 def test_44_empty_minus_anything_is_empty():
     for make in (line, even, nondet, eps):
         assert single().difference(make()).is_empty()
-
-
 
 
 def test_44_symbols_unknown_to_the_second_operand_are_kept():

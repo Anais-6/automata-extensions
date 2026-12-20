@@ -1,5 +1,5 @@
 from . import fa
-from .equations import EquationSystem, arden
+from .arden import EquationSystem, arden_lemma
 from .grammar import (
     ContextFreeGrammar,
     Grammar,
@@ -8,7 +8,7 @@ from .grammar import (
     ParseTree,
     RegularGrammar,
 )
-from .monoid import SyntacticMonoid, TransitionMonoid
+from .monoide import SyntacticMonoid, TransitionMonoid
 from .regex import Regex
 
 __version__ = '1.0.0'
@@ -16,7 +16,7 @@ __version__ = '1.0.0'
 __all__ = [
     'fa',
     'EquationSystem',
-    'arden',
+    'arden_lemma',
     'ContextFreeGrammar',
     'Grammar',
     'Leaf',

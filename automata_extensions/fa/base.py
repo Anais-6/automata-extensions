@@ -2,7 +2,6 @@ from typing import Any, Dict
 
 from automata.fa.fa import FA
 
-from .mixins.algebre import AlgebreMixin
 from .mixins.analyse import AnalyseMixin
 from .mixins.conversions import ConversionMixin
 from .mixins.elimination import EliminationMixin
@@ -20,7 +19,6 @@ class ExtendedFA(
     EliminationMixin,
     LangagesMixin,
     ConversionMixin,
-    AlgebreMixin,
     GrammaireMixin,
     VisualisationMixin,
     FA,

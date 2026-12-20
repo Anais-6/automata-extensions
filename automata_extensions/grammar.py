@@ -166,6 +166,56 @@ class ParseTree:
         lines.append("}")
         return "\n".join(lines)
 
+    def svg(self, path: Optional[str] = None) -> str:
+        """Dessiner l'arbre en SVG avec Graphviz (commande ``dot``).
+
+        Parameters
+        ----------
+        path : fichier de sortie (optionnel).
+
+        Returns
+        -------
+        str
+            Texte SVG de l'arbre.
+
+        Raises
+        ------
+        GraphvizNotFoundError
+            Si ``dot`` est introuvable (installer Graphviz).
+        RuntimeError
+            Si Graphviz échoue.
+
+        Complexity
+        ----------
+        O(n) pour écrire le DOT, puis délégué à Graphviz.
+        """
+        import subprocess
+
+        from .fa.mixins.visualisation import GraphvizNotFoundError, _find_dot
+
+        executable = _find_dot()
+        if executable is None:
+            raise GraphvizNotFoundError(
+                "Graphviz est introuvable : installez-le "
+                "(winget install Graphviz.Graphviz)."
+            )
+        result = subprocess.run(
+            [executable, "-Tsvg"],
+            input=self.to_dot().encode("utf-8"),
+            capture_output=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                "Graphviz a échoué : "
+                + result.stderr.decode("utf-8", "replace")
+            )
+        text = result.stdout.decode("utf-8").replace("\r\n", "\n")
+        if path is not None:
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+        return text
+
     def __str__(self) -> str:
         return _show(self.root)
 

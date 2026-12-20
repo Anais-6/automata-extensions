@@ -9,7 +9,7 @@ from automata_samples import (
     nfa, nondet, random_automata, ref_lang, reference_accepts, single,
     single_final, twin,
 )
-from automata_extensions.fa import ExtendedDFA, ExtendedGNFA, ExtendedNFA
+from automata_extensions.fa import ExtendedNFA
 
 SAMPLES = [line, loop, single, single_final, messy, even, twin, diamond,
            eps, nondet, gn]

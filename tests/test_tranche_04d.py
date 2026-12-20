@@ -9,8 +9,8 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from automata_samples import (
-    chain, dfa, diamond, eps, even, gn, gnfa, line, loop, messy, nfa,
-    nondet, random_automata, single, single_final, twin,
+    chain, dfa, diamond, eps, even, gn, gnfa, line, loop, messy, nondet,
+    random_automata, single, single_final, twin,
 )
 from automata_extensions.fa.mixins import visualisation
 from automata_extensions.fa.mixins.visualisation import (
@@ -487,9 +487,9 @@ def test_41_png_bytes():
 
 @needs_graphviz
 @pytest.mark.parametrize("fmt, magic", [("pdf", b"%PDF"),
-                                         ("png", b"\x89PNG"),
-                                         ("ps", b"%!PS"),
-                                         ("jpg", b"\xff\xd8")])
+                                        ("png", b"\x89PNG"),
+                                        ("ps", b"%!PS"),
+                                        ("jpg", b"\xff\xd8")])
 def test_41_render_formats(fmt, magic):
     assert line().render(fmt).startswith(magic)
 
@@ -854,4 +854,3 @@ def test_41_animate_captions(no_graphviz):
     assert "initial : 0" in page
     assert "lu a : 1" in page
     assert "lu b : 2 → accepté" in page
-

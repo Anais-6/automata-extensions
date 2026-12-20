@@ -10,7 +10,7 @@ from automata_samples import (
     reference_isomorphic, run_from, shuffled_names, single, single_final,
     twin,
 )
-from automata_extensions.fa import ExtendedDFA, ExtendedGNFA, ExtendedNFA
+from automata_extensions.fa import ExtendedDFA, ExtendedNFA
 
 
 def snapshot(machine):

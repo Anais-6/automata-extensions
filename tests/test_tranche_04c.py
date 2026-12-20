@@ -5,8 +5,8 @@ import random
 import pytest
 
 from automata_samples import (
-    chain, diamond, dfa, eps, even, gn, gnfa, line, loop, messy, nfa,
-    nondet, random_automata, ref_lang, single, single_final, twin,
+    chain, diamond, dfa, eps, even, gn, gnfa, line, loop, messy, nondet,
+    random_automata, ref_lang, single, single_final, twin,
 )
 from automata_extensions.fa import ExtendedGNFA
 
@@ -367,4 +367,3 @@ def test_39_star_of_optional_is_simplified():
     result = machine.eliminate_states(["y", "x"])
     assert label(result, "i", "f") == "ba*b"
     assert ref_lang(result) == ref_lang(machine)
-

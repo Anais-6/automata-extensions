@@ -5,9 +5,8 @@ import itertools
 import pytest
 
 from automata_samples import (
-    dfa, diamond, eps, even, gn, gnfa, line, loop, messy, nfa, nondet,
-    random_automata, ref_lang, reference_accepts, single, single_final,
-    twin,
+    diamond, eps, even, gn, gnfa, line, loop, messy, nfa, nondet, random_automata,
+    ref_lang, reference_accepts, single, single_final, twin,
 )
 from automata_extensions.fa import ExtendedDFA, ExtendedNFA
 

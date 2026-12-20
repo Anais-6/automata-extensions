@@ -153,10 +153,6 @@ def test_45_not_commutative():
         lang(loop().concatenate(line()))
 
 
-
-
-
-
 def test_45_different_alphabets():
     result = only_a().concatenate(abc_dfa())
     expected = {u + v for u in words("a", 5) if len(u) % 2 == 0

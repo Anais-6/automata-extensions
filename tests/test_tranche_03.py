@@ -5,12 +5,11 @@ import random
 import pytest
 
 from automata_samples import (
-    all_words, chain, closure_reference, diamond, dfa, eps, even, gn, gnfa,
-    line, loop, messy, nfa, nondet, random_automata, ref_lang, rename,
-    reference_isomorphic, run_from, shuffled_names, single, single_final,
-    twin,
+    all_words, chain, diamond, dfa, eps, even, gn, gnfa, line,
+    loop, messy, nfa, nondet, random_automata, ref_lang, rename, reference_isomorphic,
+    run_from, shuffled_names, single, single_final, twin,
 )
-from automata_extensions.fa import ExtendedDFA, ExtendedGNFA, ExtendedNFA
+from automata_extensions.fa import ExtendedDFA, ExtendedNFA
 
 
 def snapshot(machine):

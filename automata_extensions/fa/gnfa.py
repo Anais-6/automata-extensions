@@ -2,7 +2,6 @@ from typing import Iterable, Optional, Union
 
 from automata.fa.gnfa import GNFA
 
-from .._core import build_gnfa
 from ..regex import Regex, label_of, parse
 from .base import ExtendedFA
 
@@ -20,7 +19,10 @@ class ExtendedGNFA(ExtendedFA, GNFA):
         """
         expr = (parse(regex) if isinstance(regex, str) else regex).simplify()
         symbols = set(expr.symbols()) | set(alphabet or ())
-        label = label_of(expr)
-        return build_gnfa(
-            {'start', 'accept'}, symbols, {('start', 'accept'): label}, 'start', 'accept'
+        return cls(
+            states={'start', 'accept'},
+            input_symbols=symbols,
+            transitions={'start': {'accept': label_of(expr)}},
+            initial_state='start',
+            final_state='accept',
         )
